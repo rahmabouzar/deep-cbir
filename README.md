@@ -40,15 +40,15 @@ That is **50 configurations** (5 networks × 2 measures × 5 databases) evaluate
 > Relevance means *same class*. The 60,000-image variant of CIFAR-100 is also declared in `config.py` (`cifar100_all`); the results below use the 10,000-image configuration.
  
 <p align="center">
-  <img src="docs/img/echantillon_corel1k.png" width="48%"/> <img src="docs/img/echantillon_paris6k.png" width="48%"/><br/>
+  <img src="results\figures\echantillon_corel1k.png" width="48%"/> <img src="docs/img/echantillon_paris6k.png" width="48%"/><br/>
   <sub>Samples of Corel-1K and Paris6k.</sub>
 </p>
 <p align="center">
-  <img src="docs/img/pretraitement_corel1k.png" width="85%"/><br/>
+  <img src="results\figures\pretraitement_corel1k.png" width="85%"/><br/>
   <sub>Preprocessing: original → resized 224×224 → ImageNet-normalised (rescaled for display).</sub>
 </p>
 <p align="center">
-  <img src="docs/img/etape1_formats.png" width="85%"/><br/>
+  <img src="results\figures\etape1_formats.png" width="85%"/><br/>
   <sub>Image width (px) and file size (KB) per database (log scale): the formats are very heterogeneous.</sub>
 </p>
 ## Networks
@@ -89,15 +89,15 @@ d_cos(q, x) = 1 - (f_q · f_x) / (||f_q|| · ||f_x||)        d_L2(q, x) = ||f_q 
 ### Step 2 — extracted descriptors
  
 <p align="center">
-  <img src="docs/img/etape2_temps.png" width="85%"/><br/>
+  <img src="results\figures\etape2_temps.png" width="85%"/><br/>
   <sub>Time per image and total extraction time per database.</sub>
 </p>
 <p align="center">
-  <img src="docs/img/etape2_normes.png" width="42%"/> <img src="docs/img/etape2_separabilite.png" width="55%"/><br/>
+  <img src="results\figures\etape2_normes.png" width="42%"/> <img src="results\figures\etape2_separabilite.png" width="55%"/><br/>
   <sub>Left: L2 norms of the descriptors (Corel-1K). Right: separability = mean cosine between same-class images minus mean cosine between different classes.</sub>
 </p>
 <p align="center">
-  <img src="docs/img/etape2_pca_corel1k.png" width="42%"/> <img src="docs/img/etape3_distances_corel1k.png" width="55%"/><br/>
+  <img src="results\figures\etape2_pca_corel1k.png" width="42%"/> <img src="results\figures\etape3_distances_corel1k.png" width="55%"/><br/>
   <sub>Corel-1K, ResNet-50: 2-D PCA of the descriptors, and distribution of cosine distances from a query to relevant vs non-relevant images.</sub>
 </p>
 ## Quick start
@@ -142,7 +142,7 @@ MiniProject/
 | VGG-16 | 0.893 | 0.243 | 0.435 | 0.142 | 0.267 | 0.396 |
  
 <p align="center">
-  <img src="docs/img/rapport_map_barres.png" width="100%"/><br/>
+  <img src="results\figures\rapport_map_barres.png" width="100%"/><br/>
   <sub>mAP per database: cosine (blue) vs Euclidean (orange).</sub>
 </p>
 <p align="center">
@@ -160,25 +160,25 @@ MiniProject/
   <sub>mAP heat map (cosine): networks × databases.</sub>
 </p>
 <p align="center">
-  <img src="docs/img/etape4_cos_euc.png" width="70%"/> <br/>
+  <img src="results\figures\etape4_cos_euc.png" width="70%"/> <br/>
   <sub>Absolute mAP gap cosine − Euclidean (positive everywhere).</sub>
 </p>
 <p align="center">
-  <img src="docs/img/rapport_compromis.png" width="60%"/> <br/>
+  <img src="results\figures\rapport_compromis.png" width="60%"/> <br/>
   <sub>Accuracy / speed trade-off (point size = descriptor dimension).</sub>
 </p>
 <p align="center">
-  <img src="docs/img/etape4_precision_k.png" width="55%"/> <br/>
+  <img src="results\figures\etape4_precision_k.png" width="55%"/> <br/>
   <sub>Precision@K (cosine) for K from 1 to 50, on every database.</sub>
 </p>
 ### Per-class analysis
  
 <p align="center">
-  <img src="docs/img/rapport_classes_corel1k.png" width="60%"/> <img src="docs/img/rapport_classes_paris6k.png" width="60%"/><br/>
+  <img src="results\figures\rapport_classes_corel1k.png" width="60%"/> <img src="results\figures\rapport_classes_paris6k.png" width="60%"/><br/>
   <sub>AP per class and per network (cosine), Corel-1K and Paris6k.</sub>
 </p>
 <p align="center">
-  <img src="docs/img/rapport_confusion_corel1k.png" width="42%"/> <img src="docs/img/rapport_confusion_paris6k.png" width="42%"/><br/>
+  <img src="results\figures\rapport_confusion_corel1k.png" width="42%"/> <img src="results\figures\rapport_confusion_paris6k.png" width="42%"/><br/>
   <sub>Confusion matrices (ResNet-50, cosine, 10 nearest neighbours): Corel-1K and Paris6k.</sub>
 </p>
 ### More retrieval examples
