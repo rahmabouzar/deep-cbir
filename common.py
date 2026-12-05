@@ -1,12 +1,44 @@
 """Fonctions partagées : scan des bases, prétraitement, modèles, distances."""
 import json, re
-from pathlib import Path
+from functools import lru_cache
+from pathlib import Path, PureWindowsPath
 
 import numpy as np
 import pandas as pd
 from PIL import Image
 
 import config as C
+
+
+# ------------------------------------------------- Accès aux images (disque ou Hugging Face)
+HF_REPO = "rahmabouzar/deep-cbir-data"
+RACINES = {"Corel-1K", "Corel-5K", "Corel-10K", "CIFAR100", "paris_1", "paris_2", "oxbuild_images"}
+
+
+def chemin_relatif(path) -> str:
+    """Chemin relatif au dépôt de données, ex. 'Corel-1K/Corel-1K/africans/0.jpg'.
+    Les manifestes contiennent des chemins absolus Windows : on garde la partie à partir du dossier de la base."""
+    parts = PureWindowsPath(str(path)).parts
+    for i, s in enumerate(parts):
+        if s in RACINES:
+            return "/".join(parts[i:])
+    return "/".join(parts[-3:])
+
+
+@lru_cache(maxsize=4096)
+def resolve_image(path: str) -> str:
+    """Retourne un fichier lisible : chemin d'origine, sinon DATA_DIR, sinon téléchargement depuis Hugging Face."""
+    if Path(path).exists():
+        return path
+    rel = chemin_relatif(path)
+    local = C.DATA_DIR / rel
+    if local.exists():
+        return str(local)
+    try:
+        from huggingface_hub import hf_hub_download
+        return hf_hub_download(HF_REPO, rel, repo_type="dataset")
+    except Exception as e:
+        raise FileNotFoundError(f"Image introuvable en local et sur Hugging Face ({HF_REPO}) : {rel}") from e
 
 
 # ------------------------------------------------------------------ Données
@@ -73,7 +105,7 @@ def class_names(df: pd.DataFrame) -> list:
 
 # ------------------------------------------------------------- Prétraitement
 def load_rgb(path: str, size: int = C.IMG_SIZE) -> Image.Image:
-    img = Image.open(path)
+    img = Image.open(resolve_image(str(path)))
     if img.format == "JPEG":              # décodage JPEG réduit : gros gain de temps (Paris)
         img.draft("RGB", (size, size))
     return img.convert("RGB")

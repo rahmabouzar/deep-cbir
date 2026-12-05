@@ -32,7 +32,7 @@ DATASETS = {
         exts=(".png",),
     ),
     "paris6k": dict(
-        label="Paris6k", roots=["paris"], subdirs=["paris_1", "paris_2"],  # oxbuild_images (Oxford) ignoré
+        label="Paris6k", roots=["paris", "."], subdirs=["paris_1", "paris_2", "oxbuild_images"],  # "paris" (local) ou racine du dépôt Hugging Face
         exts=(".jpg", ".jpeg"),
         class_regex=r"paris_([a-z]+)_\d+",   # ex: paris_eiffel_000123.jpg -> eiffel
         strict_regex=True,                    # fichiers ne respectant pas ce nom : ignorés

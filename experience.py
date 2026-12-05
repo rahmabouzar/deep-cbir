@@ -46,17 +46,23 @@ def _tri_classes(noms):
 
 
 def bases_disponibles():
+    """Bases présentes sur le disque, ou décrites par un manifeste (images alors lues sur Hugging Face)."""
     out = []
     for k in BASES:
         try:
             find_root(k); out.append(k)
         except FileNotFoundError:
-            pass
+            if (C.MANIFESTS / f"{k}.csv").exists():
+                out.append(k)
     return out
 
 
 def scanner(ds: str) -> pd.DataFrame:
     """Toutes les images de la base (path, class_name)."""
+    try:
+        find_root(ds)
+    except FileNotFoundError:                      # pas de dossier local : on lit le manifeste de l'étape 1
+        return load_manifest(ds)[["path", "class_name"]].copy()
     return scan_dataset(ds, "full")
 
 
