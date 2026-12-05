@@ -169,36 +169,21 @@ def page_recherche():
     classes = list(class_names(df))
 
     # ---------------------------------------------------- choix de l'image requête
-    mode = st.radio("Image requête", ["dialogue", "base", "upload"], horizontal=True, key="req_mode",
-                    format_func=lambda m: {"dialogue": "Boîte de dialogue", "base": "Parcourir la base",
-                                           "upload": "Téléverser dans le navigateur"}[m])
+    mode = st.radio("Image requête", ["dialogue", "base"], horizontal=True, key="req_mode",
+                    format_func=lambda m: {"dialogue": "Boîte de dialogue", "base": "Parcourir la base"}[m])
     q_idx, qvec, qimg, qlab, hors_base = None, None, None, None, False
 
     if mode == "dialogue":
-        b, t = st.columns([1, 3])
-        b.button("Parcourir les fichiers", type="primary", on_click=_ouvrir_dialogue, args=(str(C.DATA_DIR),))
-        chemin = st.session_state.get("req_path")
-        if st.session_state.get("dlg_indispo"):
-            t.warning("La boîte de dialogue ne peut pas s'ouvrir sur ce serveur (pas d'écran, ou tkinter absent). "
-                      "Utilisez « Parcourir la base » ou « Téléverser dans le navigateur ».")
-        elif chemin:
-            t.markdown(f"Fichier choisi : **{Path(chemin).name}**  \n{chemin}")
-            if st.session_state.get("ds_auto") == ds:
-                t.info(f"Cette image appartient à la base {nom_ds(ds)} : elle a été sélectionnée automatiquement.")
-        else:
-            t.info("Cliquez sur « Parcourir les fichiers » : une fenêtre s'ouvre pour choisir l'image requête.")
-        if not chemin or not Path(chemin).exists():
-            if chemin:
-                st.error("Ce fichier est introuvable. Choisissez un autre fichier.")
+        # Fenêtre « Ouvrir » du navigateur : elle s'ouvre sur votre ordinateur, que l'application tourne en local ou en ligne.
+        up = st.file_uploader("Parcourir les fichiers", type=["jpg", "jpeg", "png", "bmp", "webp"], key="req_dialogue")
+        if not up:
+            st.info("Cliquez sur le bouton de la zone ci-dessus (ou glissez une image) : la fenêtre de votre ordinateur s’ouvre pour choisir l’image requête.")
             return
         try:
-            qimg = Image.open(chemin).convert("RGB")
+            qimg = Image.open(up).convert("RGB")
         except Exception as e:
             st.error(f"Image illisible : {e}")
             return
-        pos = _position_dans_base(df, chemin)
-        if pos is not None:
-            q_idx = pos; qvec = F[pos]; qlab = int(df.label.values[pos])
 
     elif mode == "base":
         cls = st.selectbox("Classe", classes)
