@@ -1,4 +1,5 @@
 <div align="center">
+
 # DeepCBIR
  
 **Content-Based Image Retrieval with pretrained CNN descriptors**
@@ -8,11 +9,13 @@ A reproducible benchmark of lightweight and classic backbones on **Corel (1K / 5
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![PyTorch](https://img.shields.io/badge/PyTorch-torchvision-ee4c2c) ![Streamlit](https://img.shields.io/badge/app-Streamlit-ff4b4b) ![License](https://img.shields.io/badge/license-MIT-green)
  
 *Master 2 SID · USTO-MB · module IRDM (Indexation et recherche de données multimédia).
-The generated report, web app and static site are in French.*
+The report, web app and static site are in French.*
  
 </div>
+
 ![Top-10 retrieval example](docs/img/recherche_corel1k_q89.png)
 <p align="center"><sub>Corel-1K, query n°89 (class <i>africans</i>), ResNet-50. Top-10 with cosine (top row) and Euclidean (bottom row); green = same class, red = other class.</sub></p>
+
 ---
  
 ## Table of contents
@@ -40,17 +43,15 @@ That is **50 configurations** (5 networks × 2 measures × 5 databases) evaluate
 > Relevance means *same class*. The 60,000-image variant of CIFAR-100 is also declared in `config.py` (`cifar100_all`); the results below use the 10,000-image configuration.
  
 <p align="center">
-  <img src="results\figures\echantillon_corel1k.png" width="48%"/> <img src="docs/img/echantillon_paris6k.png" width="48%"/><br/>
+  <img src="results/figures/echantillon_corel1k.png" width="48%"/> <img src="results/figures/echantillon_paris6k.png" width="48%"/><br/>
   <sub>Samples of Corel-1K and Paris6k.</sub>
 </p>
+
 <p align="center">
-  <img src="results\figures\pretraitement_corel1k.png" width="85%"/><br/>
+  <img src="results/figures/pretraitement_corel1k.png" width="85%"/><br/>
   <sub>Preprocessing: original → resized 224×224 → ImageNet-normalised (rescaled for display).</sub>
 </p>
-<p align="center">
-  <img src="results\figures\etape1_formats.png" width="85%"/><br/>
-  <sub>Image width (px) and file size (KB) per database (log scale): the formats are very heterogeneous.</sub>
-</p>
+
 ## Networks
  
 | Network | Family | Extraction layer | Dim. | Params (M) | Time (ms/img, CPU) |
@@ -86,20 +87,6 @@ d_cos(q, x) = 1 - (f_q · f_x) / (||f_q|| · ||f_x||)        d_L2(q, x) = ||f_q 
  
 **Metrics**: `P@K = (#relevant in top K) / K`, `R@K = (#relevant in top K) / n_rel`, `AP = mean of P@k over the ranks k of relevant images`, `mAP = mean of AP over all queries`. Precision-Recall curves use interpolated precision at 11 recall levels, averaged over queries.
  
-### Step 2 — extracted descriptors
- 
-<p align="center">
-  <img src="results\figures\etape2_temps.png" width="85%"/><br/>
-  <sub>Time per image and total extraction time per database.</sub>
-</p>
-<p align="center">
-  <img src="results\figures\etape2_normes.png" width="42%"/> <img src="results\figures\etape2_separabilite.png" width="55%"/><br/>
-  <sub>Left: L2 norms of the descriptors (Corel-1K). Right: separability = mean cosine between same-class images minus mean cosine between different classes.</sub>
-</p>
-<p align="center">
-  <img src="results\figures\etape2_pca_corel1k.png" width="42%"/> <img src="results\figures\etape3_distances_corel1k.png" width="55%"/><br/>
-  <sub>Corel-1K, ResNet-50: 2-D PCA of the descriptors, and distribution of cosine distances from a query to relevant vs non-relevant images.</sub>
-</p>
 ## Quick start
  
 ```powershell
@@ -142,13 +129,15 @@ MiniProject/
 | VGG-16 | 0.893 | 0.243 | 0.435 | 0.142 | 0.267 | 0.396 |
  
 <p align="center">
-  <img src="results\figures\rapport_map_barres.png" width="100%"/><br/>
+  <img src="results/figures/rapport_map_barres.png" width="100%"/><br/>
   <sub>mAP per database: cosine (blue) vs Euclidean (orange).</sub>
 </p>
+
 <p align="center">
   <img src="docs/img/pr_cosinus.png" width="85%"/><br/>
   <sub>Mean Precision-Recall curves (cosine), five networks on the five databases.</sub>
 </p>
+
 ### Main findings
 - **ResNet-50 + cosine is the best configuration on all 5 databases** (mAP 0.933 on Corel-1K, 0.585 on Corel-10K, 0.311 on Paris6k, 0.208 on CIFAR-100).
 - **Cosine beats Euclidean in mAP in all 25 (database, network) pairs**, by +1.2 % to +29.5 % (about +23.6 % on average for VGG-16).
@@ -159,34 +148,34 @@ MiniProject/
   <img src="docs/img/map_heatmap.png" width="60%"/><br/>
   <sub>mAP heat map (cosine): networks × databases.</sub>
 </p>
+
 <p align="center">
-  <img src="results\figures\etape4_cos_euc.png" width="70%"/> <br/>
+  <img src="results/figures/etape4_cos_euc.png" width="70%"/> <br/>
   <sub>Absolute mAP gap cosine − Euclidean (positive everywhere).</sub>
 </p>
+
 <p align="center">
-  <img src="results\figures\rapport_compromis.png" width="60%"/> <br/>
+  <img src="results/figures/rapport_compromis.png" width="60%"/> <br/>
   <sub>Accuracy / speed trade-off (point size = descriptor dimension).</sub>
 </p>
+
 <p align="center">
-  <img src="results\figures\etape4_precision_k.png" width="55%"/> <br/>
+  <img src="results/figures/etape4_precision_k.png" width="55%"/> <br/>
   <sub>Precision@K (cosine) for K from 1 to 50, on every database.</sub>
 </p>
+
 ### Per-class analysis
  
 <p align="center">
-  <img src="results\figures\rapport_classes_corel1k.png" width="60%"/> <img src="results\figures\rapport_classes_paris6k.png" width="60%"/><br/>
+  <img src="results/figures/rapport_classes_corel1k.png" width="60%"/> <img src="results/figures/rapport_classes_paris6k.png" width="60%"/><br/>
   <sub>AP per class and per network (cosine), Corel-1K and Paris6k.</sub>
 </p>
+
 <p align="center">
-  <img src="results\figures\rapport_confusion_corel1k.png" width="42%"/> <img src="results\figures\rapport_confusion_paris6k.png" width="42%"/><br/>
+  <img src="results/figures/rapport_confusion_corel1k.png" width="42%"/> <img src="results/figures/rapport_confusion_paris6k.png" width="42%"/><br/>
   <sub>Confusion matrices (ResNet-50, cosine, 10 nearest neighbours): Corel-1K and Paris6k.</sub>
 </p>
-### More retrieval examples
- 
-![Paris6k example](docs/img/recherche_paris6k_q409.png)
-<p align="center"><sub>Paris6k, query n°409 (<i>eiffel</i>): most red results labelled «general» are actually views of the Eiffel Tower.</sub></p>
-![CIFAR-100 example](docs/img/recherche_cifar100_q4852.png)
-<p align="center"><sub>CIFAR-100, query n°4852 (<i>motorcycle</i>): 7 results out of 8 are correct with both measures.</sub></p>
+
 > Full numbers (50 configurations, per-class tables, random-sample experiments) are in the French report `Rapport_Mini-Projet_CBIR.pdf` and are regenerated locally into `results/`.
  
 ## Web app
@@ -221,4 +210,3 @@ Theme in `.streamlit/config.toml` and `ui.py`. Run `python design_check.py` afte
 - Datasets and generated results (`workdir/`, `results/`) are not versioned; pretrained weights are downloaded by torchvision.
 ## Author
 **Bouzar Rahma** — Master 2 SID, USTO-MB.
- 
