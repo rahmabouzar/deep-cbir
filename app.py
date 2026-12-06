@@ -170,6 +170,25 @@ def cles_classes(bases):
     return np.array(cles), np.array(bid)
 
 
+@st.cache_resource
+def masque_unique(bases, model):
+    """True = image à garder. Les photos identiques (même descripteur) présentes plusieurs fois, dans une même base
+    (Paris6k contient la même photo dans « general » et dans un monument) ou entre bases (Corel-1K, 5K, 10K), ne sont gardées qu'une fois.
+    On garde de préférence la copie étiquetée (pas un distracteur), puis la première."""
+    cles, ordre, distr = [], [], []
+    for j, d in enumerate(bases):
+        F = feats_partage(d, model)
+        excl = set(C.DATASETS[d].get("query_exclude", []))
+        cn = manifest(d).class_name.astype(str).tolist()
+        cles += [hash(np.round(r, 4).tobytes()) for r in F]
+        distr += [c in excl for c in cn]
+        ordre += [(j, i) for i in range(len(cn))]
+    df = pd.DataFrame({"cle": cles, "distr": distr, "pos": range(len(cles))}).sort_values(["distr", "pos"])
+    keep = np.zeros(len(cles), dtype=bool)
+    keep[df[~df.cle.duplicated()].pos.values] = True
+    return keep
+
+
 def recherche_toutes_bases(model, qimg, k):
     """Image requête cherchée dans les cinq bases à la fois, avec le même modèle.
     Pour chaque mesure, les K plus proches sont pris toutes bases confondues ; mesures calculées sur le classement global."""
@@ -182,7 +201,8 @@ def recherche_toutes_bases(model, qimg, k):
     cles, bid = cles_classes(tuple(bases))
     Fs = [feats_partage(d, model) for d in bases]
     dist = {m: np.concatenate([pairwise(qvec[None, :], F, m)[0] for F in Fs]) for m in C.METRICS}
-    ordre = {m: np.argsort(dist[m]) for m in C.METRICS}
+    keep = masque_unique(tuple(bases), model)
+    ordre = {m: (lambda o: o[keep[o]])(np.argsort(dist[m])) for m in C.METRICS}   # classement sans les photos en double
     deb = np.cumsum([0] + [len(F) for F in Fs])                      # début de chaque base dans le tableau global
 
     m0 = C.METRICS[0]
@@ -193,14 +213,16 @@ def recherche_toutes_bases(model, qimg, k):
     ref = pred if estime else att
     rel = {m: cles[ordre[m]] == ref for m in C.METRICS}
     mes = {m: E.metriques(rel[m], k) for m in C.METRICS}
-    SIM, DIF = ":green[**Similaire**]", ":red[**Différente**]"
+    SIM, DIF, DIS = ":green[**Similaire**]", ":red[**Différente**]", ":gray[**Distracteur**]"
+    distr = np.concatenate([np.isin(manifest(d).class_name.astype(str).values, C.DATASETS[d].get("query_exclude", [])) for d in bases])
 
     c0, c1 = st.columns([1, 5]); c0.image(qimg, caption="Requête", width=160)
     if not estime:
         c1.markdown(f"**Classe attendue :** {att}")
     c1.markdown(f"**Classe prédite par vote des {k} voisins :** {pred}, confiance {conf:.0%}"
                 + ("" if estime else (" : :green[**correct**]" if pred == att else " : :red[**incorrect**]")))
-    c1.markdown(f"{SIM} : {ref}, {DIF} : autre classe.")
+    c1.markdown(f"{SIM} : {ref}, {DIF} : autre classe, {DIS} : image non étiquetée de Paris6k (classe « general »), comptée comme non pertinente. "
+                "Les photos présentes en double ne sont affichées qu'une fois.")
     nom_p = f"Cohérence@{k}" if estime else f"Précision@{k}"
     ui.stats([dict(label=f"{nom_p} ({m0})", value=f"{mes[m0]['P']:.2f}", sub=f"{mes[m0]['hits']} sur {k} similaires", icon="target", tint="green"),
               dict(label=f"Rappel@{k}", value=f"{mes[m0]['R']:.2f}", sub=f"sur {mes[m0]['nrel']} images de la classe", icon="grid", tint="teal"),
@@ -215,7 +237,8 @@ def recherche_toutes_bases(model, qimg, k):
     for j, d in enumerate(bases):
         ligne = {"Base": nom_ds(d)}
         for m in C.METRICS:
-            loc = np.argsort(dist[m][deb[j]:deb[j + 1]])[:k]
+            sl = np.where(keep[deb[j]:deb[j + 1]], dist[m][deb[j]:deb[j + 1]], np.inf)
+            loc = np.argsort(sl)[:k]
             p, c = Counter(cles[deb[j] + loc].tolist()).most_common(1)[0]
             ligne[f"{m.capitalize()} : classe prédite"] = f"{p.split(' · ', 1)[1]} ({c / k:.0%})"
             ligne[f"{m.capitalize()} : distance min."] = f"{dist[m][deb[j] + loc[0]]:.3f}"
@@ -231,7 +254,7 @@ def recherche_toutes_bases(model, qimg, k):
         for r, g in enumerate(top):
             j = int(bid[g]); d = bases[j]; i = int(g - deb[j]); dfd = manifest(d)
             cols[r % 5].image(ui.vignette(dfd.path[i]), width="stretch")
-            cols[r % 5].caption(f"{SIM if ok[r] else DIF} · {nom_ds(d)} · {dfd.class_name[i]} · d={dist[m][g]:.3f}")
+            cols[r % 5].caption(f"{SIM if ok[r] else (DIS if distr[g] else DIF)} · {nom_ds(d)} · {dfd.class_name[i]} · d={dist[m][g]:.3f}")
 
 
 def page_recherche():
