@@ -49,7 +49,7 @@ nom_ds = lambda d: C.DATASETS[d]["label"]
 nom_m = lambda m: C.MODELS[m][0]
 G, PC, PR, ST = (relabel_G(lire_csv("metrics_global.csv")), lire_csv("metrics_par_classe.csv"),
                  lire_json("pr_curves.json"), relabel_ST(lire_json("etape1_stats.json")))
-pairs = available_pairs()
+pairs = available_pairs(remote=True)   # descripteurs locaux + ceux du dépôt Hugging Face (VGG-16)
 DSS = sorted({d for d, _ in pairs}, key=list(C.DATASETS).index)
 MODS = [m for m in C.MODELS if m in {m for _, m in pairs}]
 CTX = types.SimpleNamespace(G=G, PC=PC, PR=PR, ST=ST, pairs=pairs, DSS=DSS, MODS=MODS,
@@ -156,8 +156,8 @@ def _position_dans_base(df, chemin):
 
 @st.cache_resource
 def feats_partage(ds, m):
-    """Descripteurs partagés sans copie (les cinq bases ensemble tiennent plusieurs centaines de Mo)."""
-    return load_features(ds, m)
+    """Descripteurs partagés sans copie (les cinq bases ensemble tiennent plusieurs centaines de Mo) ; lecture paresseuse du fichier."""
+    return load_features(ds, m, mmap=True)
 
 
 @st.cache_data
@@ -171,6 +171,7 @@ def cles_classes(bases):
 
 
 TAU_DOUBLON = 0.05                                   # distance cosinus en dessous de laquelle deux photos sont la même image
+MIN_LIEN = 20                                        # photos communes à deux classes pour les déclarer équivalentes
 FAMILLES_DOUBLONS = [["corel1k", "corel5k", "corel10k"], ["paris6k"]]   # Corel-10K contient des copies de Corel-1K et Corel-5K
 
 
@@ -218,7 +219,30 @@ def masque_unique(bases, model):
     df = pd.DataFrame({"r": racine, "distr": distr, "pos": np.arange(N)}).sort_values(["r", "distr", "pos"])
     keep = np.zeros(N, dtype=bool)
     keep[df.drop_duplicates("r").pos.values] = True
-    return keep
+
+    # 3) Classes équivalentes : si au moins MIN_LIEN photos d'une classe d'une base sont les mêmes que celles d'une classe d'une autre
+    #    base (ex. Corel-5K « 1 » et Corel-10K « 0 », toutes deux des montgolfières), ces deux classes forment un seul concept.
+    noeud = np.concatenate([[f"{nom_ds(d)} · {c}" for c in manifest(d).class_name.astype(str)] for d in bases])
+    base_de = np.concatenate([[j] * len(F) for j, F in enumerate(Fs)])
+    cnt = Counter()
+    for r_, g in pd.Series(np.arange(N)).groupby(racine):
+        g = g.values
+        if len(g) < 2: continue
+        for a_ in g:
+            for b_ in g:
+                if base_de[a_] < base_de[b_]: cnt[(noeud[a_], noeud[b_])] += 1
+    pc = {n: n for n in set(noeud.tolist())}
+    def trouve(n):
+        while pc[n] != n: pc[n] = pc[pc[n]]; n = pc[n]
+        return n
+    ordre_n = {n: (list(bases).index(next(d for d in bases if nom_ds(d) == n.split(" · ")[0])), n) for n in pc}
+    for (n1, n2), v in cnt.items():
+        if v >= MIN_LIEN:
+            r1, r2 = trouve(n1), trouve(n2)
+            if r1 != r2:
+                pc[max(r1, r2, key=lambda x: ordre_n[x])] = min(r1, r2, key=lambda x: ordre_n[x])
+    concept = np.array([trouve(n) for n in noeud])
+    return keep, concept
 
 
 def recherche_toutes_bases(model, qimg, k):
@@ -234,28 +258,37 @@ def recherche_toutes_bases(model, qimg, k):
     Fs = [feats_partage(d, model) for d in bases]
     dist = {m: np.concatenate([pairwise(qvec[None, :], F, m)[0] for F in Fs]) for m in C.METRICS}
     with st.spinner("Détection des photos en double (une seule fois par modèle)…"):
-        keep = masque_unique(tuple(bases), model)
+        keep, concept = masque_unique(tuple(bases), model)
     ordre = {m: (lambda o: o[keep[o]])(np.argsort(dist[m])) for m in C.METRICS}   # classement sans les photos en double
     deb = np.cumsum([0] + [len(F) for F in Fs])                      # début de chaque base dans le tableau global
 
     m0 = C.METRICS[0]
-    vote_c = Counter(cles[ordre[m0][:k]].tolist()).most_common(1)[0]
+    g0 = int(ordre[m0][0])
+    connue = bool(dist[m0][g0] < TAU_DOUBLON)                        # la requête est déjà dans une des bases
+    if connue:                                                       # on l'exclut des résultats et sa classe est connue
+        ordre = {m: o[o != g0] for m, o in ordre.items()}
+    cl = concept                                                     # classes équivalentes entre bases (concept)
+    vote_c = Counter(cl[ordre[m0][:k]].tolist()).most_common(1)[0]
     pred, conf = vote_c[0], vote_c[1] / k
-    att = st.selectbox("Classe attendue (facultatif, pour calculer la vraie précision)", ["Aucune"] + sorted(set(cles.tolist())))
-    estime = att == "Aucune"
+    if connue:
+        att = str(concept[g0]); estime = False
+        st.info(f"Cette image fait partie de la base ({cles[g0]}) : elle est exclue des résultats et sa classe est connue.")
+    else:
+        att = st.selectbox("Classe attendue (facultatif, pour calculer la vraie précision)", ["Aucune"] + sorted(set(cl.tolist())))
+        estime = att == "Aucune"
     ref = pred if estime else att
-    rel = {m: cles[ordre[m]] == ref for m in C.METRICS}
+    rel = {m: cl[ordre[m]] == ref for m in C.METRICS}
     mes = {m: E.metriques(rel[m], k) for m in C.METRICS}
     SIM, DIF, DIS = ":green[**Similaire**]", ":red[**Différente**]", ":gray[**Distracteur**]"
     distr = np.concatenate([np.isin(manifest(d).class_name.astype(str).values, C.DATASETS[d].get("query_exclude", [])) for d in bases])
 
     c0, c1 = st.columns([1, 5]); c0.image(qimg, caption="Requête", width=160)
     if not estime:
-        c1.markdown(f"**Classe attendue :** {att}")
+        c1.markdown(f"**Classe {'réelle' if connue else 'attendue'} :** {att}")
     c1.markdown(f"**Classe prédite par vote des {k} voisins :** {pred}, confiance {conf:.0%}"
                 + ("" if estime else (" : :green[**correct**]" if pred == att else " : :red[**incorrect**]")))
     c1.markdown(f"{SIM} : {ref}, {DIF} : autre classe, {DIS} : image non étiquetée de Paris6k (classe « general »), comptée comme non pertinente. "
-                "Une même photo présente dans plusieurs bases ou classes n'est affichée qu'une fois.")
+                "Une même photo présente dans plusieurs bases ou classes n'est affichée qu'une fois, et deux classes de bases différentes qui contiennent les mêmes photos sont comptées comme une seule.")
     nom_p = f"Cohérence@{k}" if estime else f"Précision@{k}"
     ui.stats([dict(label=f"{nom_p} ({m0})", value=f"{mes[m0]['P']:.2f}", sub=f"{mes[m0]['hits']} sur {k} similaires", icon="target", tint="green"),
               dict(label=f"Rappel@{k}", value=f"{mes[m0]['R']:.2f}", sub=f"sur {mes[m0]['nrel']} images de la classe", icon="grid", tint="teal"),
