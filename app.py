@@ -2,6 +2,7 @@
 import json
 import os
 import types
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -153,47 +154,84 @@ def _position_dans_base(df, chemin):
     return int(hit[0]) if len(hit) else None
 
 
-def recherche_toutes_bases(model, qimg, k, ds_sel):
-    """Image hors base : recherche dans les cinq bases à la fois avec le même modèle.
-    Pour chaque mesure, les K images les plus proches sont choisies toutes bases confondues."""
-    st.subheader("Recherche dans toutes les bases", anchor=False)
+@st.cache_resource
+def feats_partage(ds, m):
+    """Descripteurs partagés sans copie (les cinq bases ensemble tiennent plusieurs centaines de Mo)."""
+    return load_features(ds, m)
+
+
+@st.cache_data
+def cles_classes(bases):
+    """Pour chaque image des bases (mises bout à bout) : clé « Base · classe » et indice de la base."""
+    cles, bid = [], []
+    for j, d in enumerate(bases):
+        cn = manifest(d).class_name.astype(str).tolist()
+        cles += [f"{nom_ds(d)} · {c}" for c in cn]; bid += [j] * len(cn)
+    return np.array(cles), np.array(bid)
+
+
+def recherche_toutes_bases(model, qimg, k):
+    """Image requête cherchée dans les cinq bases à la fois, avec le même modèle.
+    Pour chaque mesure, les K plus proches sont pris toutes bases confondues ; mesures calculées sur le classement global."""
     bases = [d for d in DSS if (d, model) in pairs]
     try:
         qvec = vecteur_image(model, qimg)
     except Exception as e:
         st.error(f"Extraction impossible, PyTorch doit être installé : {e}")
         return
-    par = {}                                                     # mesure -> base -> (indices triés, distances triées, classe prédite, confiance)
-    for metric in C.METRICS:
-        par[metric] = {}
-        for d in bases:
-            Fd, dfd = feats(d, model), manifest(d)
-            dist = pairwise(qvec[None, :], Fd, metric)[0]
-            idx = np.argsort(dist)[:k]
-            nomsd = dict(zip(dfd.label.astype(int), dfd.class_name))
-            pred, conf = E.vote(dfd.label.values[idx], nomsd)
-            par[metric][d] = (idx, dist[idx], pred, conf)
+    cles, bid = cles_classes(tuple(bases))
+    Fs = [feats_partage(d, model) for d in bases]
+    dist = {m: np.concatenate([pairwise(qvec[None, :], F, m)[0] for F in Fs]) for m in C.METRICS}
+    ordre = {m: np.argsort(dist[m]) for m in C.METRICS}
+    deb = np.cumsum([0] + [len(F) for F in Fs])                      # début de chaque base dans le tableau global
+
+    m0 = C.METRICS[0]
+    vote_c = Counter(cles[ordre[m0][:k]].tolist()).most_common(1)[0]
+    pred, conf = vote_c[0], vote_c[1] / k
+    att = st.selectbox("Classe attendue (facultatif, pour calculer la vraie précision)", ["Aucune"] + sorted(set(cles.tolist())))
+    estime = att == "Aucune"
+    ref = pred if estime else att
+    rel = {m: cles[ordre[m]] == ref for m in C.METRICS}
+    mes = {m: E.metriques(rel[m], k) for m in C.METRICS}
+    SIM, DIF = ":green[**Similaire**]", ":red[**Différente**]"
+
+    c0, c1 = st.columns([1, 5]); c0.image(qimg, caption="Requête", width=160)
+    if not estime:
+        c1.markdown(f"**Classe attendue :** {att}")
+    c1.markdown(f"**Classe prédite par vote des {k} voisins :** {pred}, confiance {conf:.0%}"
+                + ("" if estime else (" : :green[**correct**]" if pred == att else " : :red[**incorrect**]")))
+    c1.markdown(f"{SIM} : {ref}, {DIF} : autre classe.")
+    nom_p = f"Cohérence@{k}" if estime else f"Précision@{k}"
+    ui.stats([dict(label=f"{nom_p} ({m0})", value=f"{mes[m0]['P']:.2f}", sub=f"{mes[m0]['hits']} sur {k} similaires", icon="target", tint="green"),
+              dict(label=f"Rappel@{k}", value=f"{mes[m0]['R']:.2f}", sub=f"sur {mes[m0]['nrel']} images de la classe", icon="grid", tint="teal"),
+              dict(label="AP sur le classement complet", value=f"{mes[m0]['AP']:.3f}", icon="bars", tint="purple"),
+              dict(label="Premier résultat similaire", value=f"rang {mes[m0]['premier']}", icon="search", tint="orange")])
+    if estime:
+        st.caption("Aucune classe attendue : la référence est la classe prédite par vote. Ces valeurs mesurent la cohérence des résultats, "
+                   "pas une vraie précision. Choisissez la classe attendue pour obtenir la précision réelle.")
+
+    st.subheader("Recherche dans toutes les bases", anchor=False)
     lignes = []
-    for d in bases:
+    for j, d in enumerate(bases):
         ligne = {"Base": nom_ds(d)}
-        for metric in C.METRICS:
-            idx, dd, p, c = par[metric][d]
-            ligne[f"{metric.capitalize()} : classe prédite"] = f"{p} ({c:.0%})"
-            ligne[f"{metric.capitalize()} : distance min."] = f"{dd[0]:.3f}"
+        for m in C.METRICS:
+            loc = np.argsort(dist[m][deb[j]:deb[j + 1]])[:k]
+            p, c = Counter(cles[deb[j] + loc].tolist()).most_common(1)[0]
+            ligne[f"{m.capitalize()} : classe prédite"] = f"{p.split(' · ', 1)[1]} ({c / k:.0%})"
+            ligne[f"{m.capitalize()} : distance min."] = f"{dist[m][deb[j] + loc[0]]:.3f}"
         lignes.append(ligne)
     st.dataframe(pd.DataFrame(lignes), width="stretch", hide_index=True)
-    for metric in C.METRICS:
-        pool = [(float(x), d, int(i)) for d in bases for i, x in zip(par[metric][d][0], par[metric][d][1])]
-        top = sorted(pool)[:k]
-        n_b = len({d for _, d, _ in top})
-        st.subheader(f"{metric.capitalize()} : les {k} images les plus proches dans les {len(bases)} bases ({n_b} base{'s' if n_b > 1 else ''} représentée{'s' if n_b > 1 else ''})", anchor=False)
+
+    for m in C.METRICS:
+        top = ordre[m][:k]
+        ok = rel[m][:k]
+        n_b = len(set(bid[top].tolist()))
+        st.subheader(f"{m.capitalize()} : {int(ok.sum())} similaires sur {k} ({n_b} base{'s' if n_b > 1 else ''} représentée{'s' if n_b > 1 else ''})", anchor=False)
         cols = st.columns(min(k, 5))
-        for j, (x, d, i) in enumerate(top):
-            dfd = manifest(d)
-            cols[j % 5].image(ui.vignette(dfd.path[i]), width="stretch")
-            cols[j % 5].caption(f"{nom_ds(d)} · {dfd.class_name[i]} · d={x:.3f}")
-    st.divider()
-    st.subheader(f"Analyse détaillée dans la base {nom_ds(ds_sel)}", anchor=False)
+        for r, g in enumerate(top):
+            j = int(bid[g]); d = bases[j]; i = int(g - deb[j]); dfd = manifest(d)
+            cols[r % 5].image(ui.vignette(dfd.path[i]), width="stretch")
+            cols[r % 5].caption(f"{SIM if ok[r] else DIF} · {nom_ds(d)} · {dfd.class_name[i]} · d={dist[m][g]:.3f}")
 
 
 def page_recherche():
@@ -202,13 +240,19 @@ def page_recherche():
                             "comparez les K images les plus proches et mesurez la précision de la recherche.")
     if not pairs:
         besoin_resultats()
-    ds = choisir_ds(); df = manifest(ds)
-    ms = [m for d, m in pairs if d == ds]
+    if st.session_state.get("req_mode", "dialogue") == "dialogue":      # boîte de dialogue : toutes les bases par défaut
+        choix = st.sidebar.selectbox("Base de données", ["__toutes__"] + DSS, key="ds_toutes",
+                                     format_func=lambda d: "Toutes les bases" if d == "__toutes__" else nom_ds(d))
+    else:
+        choix = choisir_ds()
+    toutes = choix == "__toutes__"
+    ds = DSS[0] if toutes else choix; df = manifest(ds)
+    ms = MODS if toutes else [m for d, m in pairs if d == ds]
     model = st.sidebar.selectbox("Modèle", ms, format_func=nom_m)
     k = st.sidebar.slider("Nombre de résultats (K)", 1, 20, 10)
     noms = dict(zip(df.label.astype(int), df.class_name))
     inverse = {v: k_ for k_, v in noms.items()}
-    F = feats(ds, model)
+    F = None if toutes else feats(ds, model)
     classes = list(class_names(df))
 
     # ---------------------------------------------------- choix de l'image requête
@@ -227,7 +271,9 @@ def page_recherche():
         except Exception as e:
             st.error(f"Image illisible : {e}")
             return
-        recherche_toutes_bases(model, qimg, k, ds)
+        if toutes:
+            recherche_toutes_bases(model, qimg, k)
+            return
 
     elif mode == "base":
         cls = st.selectbox("Classe", classes)
