@@ -145,19 +145,45 @@ def feat_path(ds, model): return C.FEATURES / f"{ds}__{model}.npy"
 def meta_path(ds, model): return C.FEATURES / f"{ds}__{model}.json"
 
 
-def load_features(ds: str, model: str) -> np.ndarray:
-    return np.load(feat_path(ds, model))
+def _fichier_hf(rel: str) -> str:
+    """Télécharge (avec cache local) un fichier du dépôt Hugging Face des données."""
+    from huggingface_hub import hf_hub_download
+    return hf_hub_download(HF_REPO, rel, repo_type="dataset")
+
+
+def load_features(ds: str, model: str, mmap: bool = False) -> np.ndarray:
+    """Descripteurs d'une base : fichier local, sinon `features/<base>__<modèle>.npy` du dépôt Hugging Face (ex. VGG-16, trop gros pour GitHub)."""
+    p = feat_path(ds, model)
+    if not p.exists():
+        p = Path(_fichier_hf(f"features/{ds}__{model}.npy"))
+    return np.load(p, mmap_mode="r" if mmap else None)
 
 
 def load_meta(ds: str, model: str) -> dict:
-    return json.loads(meta_path(ds, model).read_text(encoding="utf-8"))
+    p = meta_path(ds, model)
+    if not p.exists():
+        p = Path(_fichier_hf(f"features/{ds}__{model}.json"))
+    return json.loads(p.read_text(encoding="utf-8"))
 
 
-def available_pairs():
+@lru_cache(maxsize=1)
+def _paires_distantes():
+    try:
+        from huggingface_hub import list_repo_files
+        fich = list_repo_files(HF_REPO, repo_type="dataset")
+    except Exception:
+        return ()
+    return tuple(sorted(tuple(Path(f).stem.split("__", 1)) for f in fich if f.startswith("features/") and f.endswith(".npy") and "__" in f))
+
+
+def available_pairs(remote: bool = False):
+    """Couples (base, modèle) dont les descripteurs existent ; avec remote=True, ceux du dépôt Hugging Face s'ajoutent."""
     out = []
     for p in sorted(C.FEATURES.glob("*__*.npy")):
         ds, m = p.stem.split("__", 1)
         out.append((ds, m))
+    if remote:
+        out = sorted(set(out) | set(_paires_distantes()))
     return out
 
 
