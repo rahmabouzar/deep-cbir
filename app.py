@@ -153,6 +153,45 @@ def _position_dans_base(df, chemin):
     return int(hit[0]) if len(hit) else None
 
 
+def recherche_toutes_bases(model, qimg, k, ds_sel):
+    """Image hors base : recherche dans les cinq bases à la fois avec le même modèle, puis classement global."""
+    st.subheader("Recherche dans toutes les bases", anchor=False)
+    bases = [d for d in DSS if (d, model) in pairs]
+    try:
+        qvec = vecteur_image(model, qimg)
+    except Exception as e:
+        st.error(f"Extraction impossible, PyTorch doit être installé : {e}")
+        return
+    metric = st.radio("Mesure de similarité", C.METRICS, horizontal=True, key="met_all")
+    par_base, global_ = [], []
+    for d in bases:
+        Fd, dfd = feats(d, model), manifest(d)
+        dist = pairwise(qvec[None, :], Fd, metric)[0]
+        idx = np.argsort(dist)[:k]
+        nomsd = dict(zip(dfd.label.astype(int), dfd.class_name))
+        pred, conf = E.vote(dfd.label.values[idx], nomsd)
+        par_base.append((d, dfd, idx, dist[idx], pred, conf))
+        global_ += [(float(dist[i]), d, int(i)) for i in idx]
+    st.dataframe(pd.DataFrame([{"Base": nom_ds(d), "Classe prédite (vote)": p, "Confiance": f"{c:.0%}",
+                                "Distance au plus proche": f"{dd[0]:.3f}"} for d, _, _, dd, p, c in par_base]),
+                 width="stretch", hide_index=True)
+    st.markdown(f"**Les {k} images les plus proches, toutes bases confondues**")
+    top = sorted(global_)[:k]
+    cols = st.columns(min(k, 5))
+    for j, (dd, d, i) in enumerate(top):
+        dfd = manifest(d)
+        cols[j % 5].image(ui.vignette(dfd.path[i]), width="stretch")
+        cols[j % 5].caption(f"{nom_ds(d)} · {dfd.class_name[i]} · d={dd:.3f}")
+    for d, dfd, idx, dd, p, c in par_base:
+        with st.expander(f"{nom_ds(d)} : {k} résultats, classe prédite {p}"):
+            cols = st.columns(min(k, 5))
+            for j, (i, x) in enumerate(zip(idx, dd)):
+                cols[j % 5].image(ui.vignette(dfd.path[i]), width="stretch")
+                cols[j % 5].caption(f"{dfd.class_name[i]} · d={x:.3f}")
+    st.divider()
+    st.subheader(f"Analyse détaillée dans la base {nom_ds(ds_sel)}", anchor=False)
+
+
 def page_recherche():
     ui.page_header("Recherche d'images similaires", icon="search", tint="teal",
                    subtitle="Choisissez l'image requête avec une boîte de dialogue ou parmi les images de la base, "
@@ -184,6 +223,7 @@ def page_recherche():
         except Exception as e:
             st.error(f"Image illisible : {e}")
             return
+        recherche_toutes_bases(model, qimg, k, ds)
 
     elif mode == "base":
         cls = st.selectbox("Classe", classes)
