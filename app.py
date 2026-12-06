@@ -170,22 +170,54 @@ def cles_classes(bases):
     return np.array(cles), np.array(bid)
 
 
+TAU_DOUBLON = 0.05                                   # distance cosinus en dessous de laquelle deux photos sont la même image
+FAMILLES_DOUBLONS = [["corel1k", "corel5k", "corel10k"], ["paris6k"]]   # Corel-10K contient des copies de Corel-1K et Corel-5K
+
+
 @st.cache_resource
 def masque_unique(bases, model):
-    """True = image à garder. Les photos identiques (même descripteur) présentes plusieurs fois, dans une même base
-    (Paris6k contient la même photo dans « general » et dans un monument) ou entre bases (Corel-1K, 5K, 10K), ne sont gardées qu'une fois.
-    On garde de préférence la copie étiquetée (pas un distracteur), puis la première."""
-    cles, ordre, distr = [], [], []
-    for j, d in enumerate(bases):
-        F = feats_partage(d, model)
-        excl = set(C.DATASETS[d].get("query_exclude", []))
-        cn = manifest(d).class_name.astype(str).tolist()
-        cles += [hash(np.round(r, 4).tobytes()) for r in F]
-        distr += [c in excl for c in cn]
-        ordre += [(j, i) for i in range(len(cn))]
-    df = pd.DataFrame({"cle": cles, "distr": distr, "pos": range(len(cles))}).sort_values(["distr", "pos"])
-    keep = np.zeros(len(cles), dtype=bool)
-    keep[df[~df.cle.duplicated()].pos.values] = True
+    """True = image à garder. Une même photo présente plusieurs fois n'est gardée qu'une fois :
+    - descripteurs identiques, dans toutes les bases (Paris6k : même photo dans « general » et dans un monument) ;
+    - descripteurs presque identiques (distance cosinus < TAU_DOUBLON), dans Paris6k et entre Corel-1K, 5K et 10K
+      (mêmes photos recompressées, avec un numéro de classe différent).
+    On garde de préférence la copie étiquetée (pas un distracteur), puis celle de la première base."""
+    Fs = [feats_partage(d, model) for d in bases]
+    deb = np.cumsum([0] + [len(F) for F in Fs]); N = int(deb[-1])
+    distr = np.concatenate([np.isin(manifest(d).class_name.astype(str).values, C.DATASETS[d].get("query_exclude", [])) for d in bases])
+    parent = np.arange(N)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+
+    def union(x, y):
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            parent[max(rx, ry)] = min(rx, ry)
+
+    cle = {}
+    for j, F in enumerate(Fs):                                       # 1) descripteurs identiques
+        for i, r in enumerate(F):
+            h = hash(np.round(r, 4).tobytes())
+            if h in cle: union(cle[h], int(deb[j]) + i)
+            else: cle[h] = int(deb[j]) + i
+    for fam in FAMILLES_DOUBLONS:                                    # 2) descripteurs presque identiques
+        js = [bases.index(d) for d in fam if d in bases]
+        if not js:
+            continue
+        pos = np.concatenate([np.arange(deb[j], deb[j + 1]) for j in js])
+        X = np.concatenate([Fs[j] for j in js]).astype("float32")
+        X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+        for s in range(0, len(X), 1000):
+            S = X[s:s + 1000] @ X.T
+            r, c = np.nonzero(1.0 - S < TAU_DOUBLON)
+            for a_, b_ in zip(r + s, c):
+                if b_ > a_: union(int(pos[a_]), int(pos[b_]))
+    racine = np.array([find(x) for x in range(N)])
+    df = pd.DataFrame({"r": racine, "distr": distr, "pos": np.arange(N)}).sort_values(["r", "distr", "pos"])
+    keep = np.zeros(N, dtype=bool)
+    keep[df.drop_duplicates("r").pos.values] = True
     return keep
 
 
@@ -201,7 +233,8 @@ def recherche_toutes_bases(model, qimg, k):
     cles, bid = cles_classes(tuple(bases))
     Fs = [feats_partage(d, model) for d in bases]
     dist = {m: np.concatenate([pairwise(qvec[None, :], F, m)[0] for F in Fs]) for m in C.METRICS}
-    keep = masque_unique(tuple(bases), model)
+    with st.spinner("Détection des photos en double (une seule fois par modèle)…"):
+        keep = masque_unique(tuple(bases), model)
     ordre = {m: (lambda o: o[keep[o]])(np.argsort(dist[m])) for m in C.METRICS}   # classement sans les photos en double
     deb = np.cumsum([0] + [len(F) for F in Fs])                      # début de chaque base dans le tableau global
 
@@ -222,7 +255,7 @@ def recherche_toutes_bases(model, qimg, k):
     c1.markdown(f"**Classe prédite par vote des {k} voisins :** {pred}, confiance {conf:.0%}"
                 + ("" if estime else (" : :green[**correct**]" if pred == att else " : :red[**incorrect**]")))
     c1.markdown(f"{SIM} : {ref}, {DIF} : autre classe, {DIS} : image non étiquetée de Paris6k (classe « general »), comptée comme non pertinente. "
-                "Les photos présentes en double ne sont affichées qu'une fois.")
+                "Une même photo présente dans plusieurs bases ou classes n'est affichée qu'une fois.")
     nom_p = f"Cohérence@{k}" if estime else f"Précision@{k}"
     ui.stats([dict(label=f"{nom_p} ({m0})", value=f"{mes[m0]['P']:.2f}", sub=f"{mes[m0]['hits']} sur {k} similaires", icon="target", tint="green"),
               dict(label=f"Rappel@{k}", value=f"{mes[m0]['R']:.2f}", sub=f"sur {mes[m0]['nrel']} images de la classe", icon="grid", tint="teal"),
