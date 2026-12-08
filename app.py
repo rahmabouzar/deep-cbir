@@ -15,7 +15,7 @@ from PIL import Image
 import config as C
 import ui
 from common import (load_manifest, load_features, class_names, top_k, load_rgb,
-                    available_pairs, pairwise, vecteur_image, relabel_G, relabel_ST)
+                    available_pairs, pairwise, vecteur_image, relabel_G, relabel_ST, erreur_distante, HF_REPO)
 import recherche_eval as E
 import pages_etapes
 import pages_projet
@@ -97,6 +97,12 @@ def page_accueil():
         b = G.sort_values("mAP", ascending=False).iloc[0]
         cards.append(dict(label="Meilleur mAP", value=f"{b.mAP:.3f}", sub=f"{b.modele} · {b.dataset_nom}", icon="target", tint="green"))
     ui.stats(cards)
+    manquants = [m for m in C.MODELS if m not in MODS]
+    if manquants:
+        err = erreur_distante()
+        st.warning(f"Descripteurs introuvables pour : {', '.join(nom_m(m) for m in manquants)}. Ils ne sont ni dans le dossier workdir/features "
+                   f"ni dans le dépôt Hugging Face « {HF_REPO} » (fichiers <base>__<modèle>.npy)."
+                   + (f" Erreur d'accès à Hugging Face : {err}" if err else ""))
     if ST:
         df = pd.DataFrame([{"Base": s["nom"], "Images utilisées": s["n_images"],
                             "Sur disque": s.get("n_disponibles", s["n_images"]), "Couverture %": s.get("couverture_pct", 100),
