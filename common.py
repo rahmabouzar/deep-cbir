@@ -151,29 +151,53 @@ def _fichier_hf(rel: str) -> str:
     return hf_hub_download(HF_REPO, rel, repo_type="dataset")
 
 
+_DISTANT = {"t": 0.0, "fichiers": {}, "erreur": ""}      # fichiers de descripteurs trouvés sur Hugging Face : (base, modèle, ext) -> chemin
+
+
+def _lister_distant():
+    """Liste les fichiers `<base>__<modèle>.npy|json` du dépôt Hugging Face, où qu'ils soient rangés.
+    Un échec n'est pas mémorisé plus d'une minute (il ne bloque pas les essais suivants)."""
+    import time
+    if _DISTANT["fichiers"] or time.time() - _DISTANT["t"] < 60:
+        return _DISTANT["fichiers"]
+    _DISTANT["t"] = time.time()
+    try:
+        from huggingface_hub import list_repo_files
+        fich = {}
+        for f in list_repo_files(HF_REPO, repo_type="dataset"):
+            p = Path(f)
+            if "__" in p.stem and p.suffix in (".npy", ".json"):
+                ds, m = p.stem.split("__", 1)
+                fich[(ds, m, p.suffix)] = f
+        _DISTANT["fichiers"], _DISTANT["erreur"] = fich, ("" if fich else "aucun fichier « <base>__<modèle>.npy » dans le dépôt")
+    except Exception as e:
+        _DISTANT["erreur"] = f"{type(e).__name__}: {e}"[:200]
+    return _DISTANT["fichiers"]
+
+
+def erreur_distante() -> str:
+    _lister_distant()
+    return _DISTANT["erreur"]
+
+
+def _chemin_distant(ds, model, ext):
+    f = _lister_distant().get((ds, model, ext)) or f"features/{ds}__{model}{ext}"
+    return Path(_fichier_hf(f))
+
+
 def load_features(ds: str, model: str, mmap: bool = False) -> np.ndarray:
-    """Descripteurs d'une base : fichier local, sinon `features/<base>__<modèle>.npy` du dépôt Hugging Face (ex. VGG-16, trop gros pour GitHub)."""
+    """Descripteurs d'une base : fichier local, sinon fichier `<base>__<modèle>.npy` du dépôt Hugging Face (ex. VGG-16, trop gros pour GitHub)."""
     p = feat_path(ds, model)
     if not p.exists():
-        p = Path(_fichier_hf(f"features/{ds}__{model}.npy"))
+        p = _chemin_distant(ds, model, ".npy")
     return np.load(p, mmap_mode="r" if mmap else None)
 
 
 def load_meta(ds: str, model: str) -> dict:
     p = meta_path(ds, model)
     if not p.exists():
-        p = Path(_fichier_hf(f"features/{ds}__{model}.json"))
+        p = _chemin_distant(ds, model, ".json")
     return json.loads(p.read_text(encoding="utf-8"))
-
-
-@lru_cache(maxsize=1)
-def _paires_distantes():
-    try:
-        from huggingface_hub import list_repo_files
-        fich = list_repo_files(HF_REPO, repo_type="dataset")
-    except Exception:
-        return ()
-    return tuple(sorted(tuple(Path(f).stem.split("__", 1)) for f in fich if f.startswith("features/") and f.endswith(".npy") and "__" in f))
 
 
 def available_pairs(remote: bool = False):
@@ -183,7 +207,7 @@ def available_pairs(remote: bool = False):
         ds, m = p.stem.split("__", 1)
         out.append((ds, m))
     if remote:
-        out = sorted(set(out) | set(_paires_distantes()))
+        out = sorted(set(out) | {(d, m) for d, m, e in _lister_distant() if e == ".npy"})
     return out
 
 
