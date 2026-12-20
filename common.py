@@ -156,9 +156,9 @@ _DISTANT = {"t": 0.0, "fichiers": {}, "erreur": ""}      # fichiers de descripte
 
 def _lister_distant():
     """Liste les fichiers `<base>__<modèle>.npy|json` du dépôt Hugging Face, où qu'ils soient rangés.
-    Un échec n'est pas mémorisé plus d'une minute (il ne bloque pas les essais suivants)."""
+    La liste est actualisée toutes les minutes : ni un échec ni une liste périmée ne restent mémorisés."""
     import time
-    if _DISTANT["fichiers"] or time.time() - _DISTANT["t"] < 60:
+    if time.time() - _DISTANT["t"] < 60:                  # la liste est relue au plus toutes les 60 s, même si elle n'est pas vide
         return _DISTANT["fichiers"]
     _DISTANT["t"] = time.time()
     try:
