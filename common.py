@@ -168,11 +168,17 @@ def _lister_distant():
             p = Path(f)
             if "__" in p.stem and p.suffix in (".npy", ".json"):
                 ds, m = p.stem.split("__", 1)
-                fich[(ds, m, p.suffix)] = f
+                if ds in C.DATASETS and m in C.MODELS and "_shards" not in f:      # ignore les fichiers temporaires et les noms inconnus
+                    fich[(ds, m, p.suffix)] = f
         _DISTANT["fichiers"], _DISTANT["erreur"] = fich, ("" if fich else "aucun fichier « <base>__<modèle>.npy » dans le dépôt")
     except Exception as e:
         _DISTANT["erreur"] = f"{type(e).__name__}: {e}"[:200]
     return _DISTANT["fichiers"]
+
+
+def fichiers_distants() -> list:
+    """Noms des fichiers de descripteurs vus sur Hugging Face (pour le diagnostic)."""
+    return sorted(Path(f).name for f in _lister_distant().values())
 
 
 def erreur_distante() -> str:
