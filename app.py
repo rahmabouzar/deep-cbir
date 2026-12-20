@@ -306,28 +306,126 @@ def recherche_toutes_bases(model, qimg, k):
                    "pas une vraie précision. Choisissez la classe attendue pour obtenir la précision réelle.")
 
     st.subheader("Recherche dans toutes les bases", anchor=False)
-    lignes = []
-    for j, d in enumerate(bases):
-        ligne = {"Base": nom_ds(d)}
-        for m in C.METRICS:
-            sl = np.where(keep[deb[j]:deb[j + 1]], dist[m][deb[j]:deb[j + 1]], np.inf)
-            loc = np.argsort(sl)[:k]
-            p, c = Counter(cles[deb[j] + loc].tolist()).most_common(1)[0]
-            ligne[f"{m.capitalize()} : classe prédite"] = f"{p.split(' · ', 1)[1]} ({c / k:.0%})"
-            ligne[f"{m.capitalize()} : distance min."] = f"{dist[m][deb[j] + loc[0]]:.3f}"
-        lignes.append(ligne)
-    st.dataframe(pd.DataFrame(lignes), width="stretch", hide_index=True)
 
-    for m in C.METRICS:
-        top = ordre[m][:k]
-        ok = rel[m][:k]
-        n_b = len(set(bid[top].tolist()))
-        st.subheader(f"{m.capitalize()} : {int(ok.sum())} similaires sur {k} ({n_b} base{'s' if n_b > 1 else ''} représentée{'s' if n_b > 1 else ''})", anchor=False)
-        cols = st.columns(min(k, 5))
-        for r, g in enumerate(top):
-            j = int(bid[g]); d = bases[j]; i = int(g - deb[j]); dfd = manifest(d)
-            cols[r % 5].image(ui.vignette(dfd.path[i]), width="stretch")
-            cols[r % 5].caption(f"{SIM if ok[r] else (DIS if distr[g] else DIF)} · {nom_ds(d)} · {dfd.class_name[i]} · d={dist[m][g]:.3f}")
+    def classement_global(m_, qv, metric):
+        """Classement de toutes les images (bases mises bout à bout) pour le modèle m_ ; doublons et requête elle-même exclus."""
+        dd = np.concatenate([pairwise(qv[None, :], feats_partage(d, m_), metric)[0] for d in bases])
+        o = np.argsort(dd); o = o[keep[o]]
+        return o[o != g0] if connue else o
+
+    def vignette_globale(g):
+        j = int(bid[g]); d = bases[j]; i = int(g - deb[j]); dfd = manifest(d)
+        return ui.vignette(dfd.path[i]), nom_ds(d), dfd.class_name[i]
+
+    t1, t2, t3, t4 = st.tabs(["Résultats", "Précision et rappel", "Consensus des modèles", "Robustesse"])
+
+    with t1:
+        lignes = []
+        for j, d in enumerate(bases):
+            ligne = {"Base": nom_ds(d)}
+            for m in C.METRICS:
+                sl = np.where(keep[deb[j]:deb[j + 1]], dist[m][deb[j]:deb[j + 1]], np.inf)
+                loc = np.argsort(sl)[:k]
+                p, c = Counter(cles[deb[j] + loc].tolist()).most_common(1)[0]
+                ligne[f"{m.capitalize()} : classe prédite"] = f"{p.split(' · ', 1)[1]} ({c / k:.0%})"
+                ligne[f"{m.capitalize()} : distance min."] = f"{dist[m][deb[j] + loc[0]]:.3f}"
+            lignes.append(ligne)
+        st.dataframe(pd.DataFrame(lignes), width="stretch", hide_index=True)
+        for m in C.METRICS:
+            top = ordre[m][:k]
+            ok = rel[m][:k]
+            n_b = len(set(bid[top].tolist()))
+            st.subheader(f"{m.capitalize()} : {int(ok.sum())} similaires sur {k} ({n_b} base{'s' if n_b > 1 else ''} représentée{'s' if n_b > 1 else ''})", anchor=False)
+            cols = st.columns(min(k, 5))
+            for r, g in enumerate(top):
+                v, nb, cn = vignette_globale(g)
+                cols[r % 5].image(v, width="stretch")
+                cols[r % 5].caption(f"{SIM if ok[r] else (DIS if distr[g] else DIF)} · {nb} · {cn} · d={dist[m][g]:.3f}")
+
+    with t2:
+        tab = pd.DataFrame({m.capitalize(): {f"{nom_p}": mes[m]["P"], f"Rappel@{k}": mes[m]["R"], "AP": mes[m]["AP"],
+                                             "Précision à R": mes[m]["RPrec"], "Rang du premier similaire": mes[m]["premier"],
+                                             f"Similaires dans les {k} premiers": mes[m]["hits"]} for m in C.METRICS}).T
+        st.dataframe(tab.style.format({c: "{:.3f}" for c in tab.columns[:4]} | {tab.columns[4]: "{:.0f}", tab.columns[5]: "{:.0f}"}),
+                     width="stretch")
+        st.caption("L'AP et la précision à R sont calculées sur le classement de toutes les images des bases réunies, sans les photos en double. "
+                   "La précision à R est la précision au rang égal au nombre d'images de la classe.")
+        g1, g2 = st.columns(2)
+        f1, f2 = go.Figure(), go.Figure()
+        for m in C.METRICS:
+            p, r, pp = E.courbes(rel[m])
+            f1.add_scatter(x=list(range(1, len(p) + 1)), y=p, mode="lines+markers", name=m.capitalize())
+            f2.add_scatter(x=r, y=pp, mode="lines+markers", name=m.capitalize())
+        f1.update_layout(title="Précision en fonction du rang", xaxis_title="Rang", yaxis_title="Précision au rang", yaxis_range=[0, 1.02])
+        f2.update_layout(title="Courbe précision et rappel de cette requête", xaxis_title="Rappel", yaxis_title="Précision",
+                         xaxis_range=[0, 1.02], yaxis_range=[0, 1.02])
+        with g1: ui.show(f1, height=420)
+        with g2: ui.show(f2, height=420)
+
+    with t3:
+        ms_all = [m for m in MODS if all((d, m) in pairs for d in bases)]
+        if len(ms_all) < 2:
+            st.info("Il faut au moins deux modèles extraits pour toutes les bases.")
+        else:
+            st.markdown("Les différents modèles retrouvent ils les mêmes images ? Une **fusion RRF** (Reciprocal Rank Fusion) combine leurs classements "
+                        "et montre si le consensus fait mieux que chaque modèle seul.")
+            met_c = st.radio("Mesure de similarité", C.METRICS, horizontal=True, key="met_c")
+            try:
+                res = {m: classement_global(m, qvec if m == model else vecteur_image(m, qimg), met_c) for m in ms_all}
+            except Exception as e:
+                st.error(f"Extraction impossible, PyTorch doit être installé : {e}")
+                res = None
+            if res:
+                res_f = dict(res); res_f["Fusion RRF"] = E.fusion_rrf([res[m] for m in ms_all])
+                rows = []
+                for m, r in res_f.items():
+                    x = E.metriques(cl[r] == ref, k)
+                    rows.append({"Modèle": nom_m(m) if m in C.MODELS else m, nom_p: x["P"], "AP": x["AP"], "Précision à R": x["RPrec"]})
+                d_ = pd.DataFrame(rows)
+                fig = px.bar(d_.melt(id_vars="Modèle", var_name="Mesure", value_name="Valeur"), x="Modèle", y="Valeur", color="Mesure",
+                             barmode="group", range_y=[0, 1.05], title="Modèles seuls et fusion RRF")
+                ui.show(ui.facets(fig, tickangle=0), height=400)
+                top = {m: set(map(int, res[m][:k])) for m in ms_all}
+                J = pd.DataFrame([[E.jaccard(res[a_][:k], res[b_][:k]) for b_ in ms_all] for a_ in ms_all],
+                                 index=[nom_m(m) for m in ms_all], columns=[nom_m(m) for m in ms_all])
+                hm = px.imshow(J, text_auto=".2f", zmin=0, zmax=1, color_continuous_scale="Blues", title=f"Accord entre modèles (Jaccard des {k} premiers résultats)")
+                ui.category_axes(hm, x=J.columns, y=J.index)
+                ui.show(hm, height=380)
+                commun = set.intersection(*top.values())
+                st.caption(f"{len(commun)} image(s) sont retrouvées parmi les {k} premiers résultats par tous les modèles.")
+                if commun:
+                    cc = st.columns(min(len(commun), 6))
+                    for col, g in zip(cc, sorted(commun)[:6]):
+                        v, nb, cn = vignette_globale(g)
+                        col.image(v, width="stretch"); col.caption(f"{nb} · {cn}")
+
+    with t4:
+        st.markdown("L'image requête est dégradée (rotation, flou, bruit, compression) puis cherchée à nouveau : "
+                    "un bon descripteur garde une précision stable.")
+        met_r = st.radio("Mesure de similarité", C.METRICS, horizontal=True, key="met_r")
+        pert = E.perturbations(qimg)
+        choix = st.multiselect("Perturbations", list(pert), default=list(pert))
+        if st.button("Lancer le test de robustesse", type="primary") and choix:
+            try:
+                rows = [dict(Perturbation="Image originale", **E.metriques(cl[classement_global(model, qvec, met_r)] == ref, k))]
+                for nm in choix:
+                    v_ = vecteur_image(model, pert[nm])
+                    rows.append(dict(Perturbation=nm, **E.metriques(cl[classement_global(model, v_, met_r)] == ref, k)))
+            except Exception as e:
+                st.error(f"Extraction impossible, PyTorch doit être installé : {e}")
+            else:
+                d_ = pd.DataFrame(rows)
+                d_["Perte"] = d_.iloc[0]["P"] - d_["P"]
+                fig = px.bar(d_.melt(id_vars="Perturbation", value_vars=["P", "AP"], var_name="Mesure", value_name="Valeur")
+                             .replace({"P": nom_p}), x="Perturbation", y="Valeur", color="Mesure", barmode="group",
+                             range_y=[0, 1.05], title=f"Robustesse : {nom_m(model)}, {met_r}")
+                ui.show(ui.facets(fig, tickangle=-30), height=440)
+                st.dataframe(d_.rename(columns={"P": nom_p, "premier": "Rang du premier similaire", "Perte": f"Perte de {nom_p.lower()}"})
+                             [["Perturbation", nom_p, "AP", f"Perte de {nom_p.lower()}", "Rang du premier similaire"]],
+                             width="stretch", hide_index=True)
+                cols = st.columns(5)
+                for n_, nm in enumerate(choix):
+                    cols[n_ % 5].image(pert[nm], caption=nm, width="stretch")
 
 
 def page_recherche():
